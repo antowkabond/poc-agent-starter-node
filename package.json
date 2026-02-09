@@ -39,6 +39,7 @@
     "@livekit/agents-plugin-silero": "^1.0.40",
     "@livekit/noise-cancellation-node": "^0.1.9",
     "dotenv": "^17.2.3",
+    "livekit-server-sdk": "^2.15.0",
     "zod": "^3.25.76"
   }
 }

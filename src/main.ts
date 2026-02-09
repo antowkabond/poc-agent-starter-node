@@ -10,7 +10,7 @@ import {
 } from '@livekit/agents';
 import * as livekit from '@livekit/agents-plugin-livekit';
 import * as silero from '@livekit/agents-plugin-silero';
-import { BackgroundVoiceCancellation } from '@livekit/noise-cancellation-node';
+import { TelephonyBackgroundVoiceCancellation } from '@livekit/noise-cancellation-node';
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'node:url';
 import { Assistant } from './agent.js';
@@ -18,7 +18,7 @@ import { Assistant } from './agent.js';
 // Load environment variables from a local file.
 // Make sure to set LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET
 // when running locally or self-hosting your agent server.
-dotenv.config({ path: '.env.local' });
+dotenv.config({ path: '.env' });
 
 export default defineAgent({
   prewarm: async (proc: JobProcess) => {
@@ -49,7 +49,7 @@ export default defineAgent({
 
       // VAD and turn detection are used to determine when the user is speaking and when the agent should respond
       // See more at https://docs.livekit.io/agents/build/turns
-      turnDetection: new livekit.turnDetector.MultilingualModel(),
+      // Using VAD-only approach to avoid ONNX model download issues
       vad: ctx.proc.userData.vad! as silero.VAD,
       voiceOptions: {
         // Allow the LLM to generate a response while waiting for the end of turn
@@ -82,24 +82,44 @@ export default defineAgent({
 
     ctx.addShutdownCallback(logUsage);
 
+    // Create assistant instance
+    const assistant = new Assistant();
+
     // Start the session, which initializes the voice pipeline and warms up the models
     await session.start({
-      agent: new Assistant(),
+      agent: assistant,
       room: ctx.room,
       inputOptions: {
         // LiveKit Cloud enhanced noise cancellation
         // - If self-hosting, omit this parameter
         // - For telephony applications, use `BackgroundVoiceCancellationTelephony` for best results
-        noiseCancellation: BackgroundVoiceCancellation(),
+        noiseCancellation: TelephonyBackgroundVoiceCancellation(),
       },
     });
 
     // Join the room and connect to the user
     await ctx.connect();
 
+    // Set call context for SIP transfers
+    // Get the SIP participant (assuming there's only one participant initially)
+    const participants = Array.from(ctx.room.remoteParticipants.values());
+    const sipParticipant = participants.find((p: unknown) => {
+      return (p as { identity?: string }).identity?.startsWith('sip_');
+    });
+
+    if (sipParticipant && (sipParticipant as { identity?: string }).identity && ctx.room.name) {
+      const identity = (sipParticipant as { identity: string }).identity;
+      assistant.setCallContext(ctx.room.name as string, identity);
+    } else {
+      console.warn('No SIP participant found or room name missing, transfer functionality may not work');
+      // Fallback for non-SIP testing
+      const roomName = ctx.room.name || 'default_room';
+      assistant.setCallContext(roomName, 'fallback_participant');
+    }
+
     // Greet the user on joining
     session.generateReply({
-      instructions: 'Greet the user in a helpful and friendly manner.',
+      instructions: 'Greet the user in a helpful and friendly manner. Let them know you can assist with questions or connect them to sales if needed.',
     });
   },
 });
